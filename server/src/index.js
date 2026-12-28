@@ -14,6 +14,7 @@ const memberRoutes = require('./memberRoutes');
 const authRoutes = require('./authRoutes');
 const notificationRoutes = require('./notificationRoutes');
 const { optionalAuth } = require('./auth');
+const apiErrorHandler = require('./errorHandler');
 const ShoppingItem = require('./ShoppingItem');
 const { ensureDefaultHousehold } = require('./householdContext');
 const Household = require('./Household');
@@ -37,6 +38,7 @@ app.use('/api/plans', planRoutes);
 app.use('/api/insights', insightRoutes);
 app.use('/api/export', exportRoutes);
 app.use('/api/households/members', memberRoutes);
+app.use(apiErrorHandler);
 
 mongoose
   .connect('mongodb://127.0.0.1:27017/pantrypal')

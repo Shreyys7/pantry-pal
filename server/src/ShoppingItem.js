@@ -11,5 +11,14 @@ const shoppingItemSchema = new mongoose.Schema({
   assignedTo: { type: String, trim: true, maxlength: 60, default: '' },
   purchasedAt: { type: Date, default: null },
   pantryItemId: { type: mongoose.Schema.Types.ObjectId, ref: 'FoodItem', default: null },
+  purchaseDelta: {
+    quantity: { type: Number, min: 0 },
+    price: { type: Number, min: 0 },
+    createdPantryItem: { type: Boolean, default: false },
+    expectedRevision: { type: Number, min: 0 },
+    previousQuantity: { type: Number, min: 0 },
+    previousPrice: { type: Number, min: 0 },
+    previousAmount: { type: String, maxlength: 40 },
+  },
 }, { timestamps: true });
 module.exports = mongoose.model('ShoppingItem', shoppingItemSchema);
