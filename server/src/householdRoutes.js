@@ -59,6 +59,18 @@ router.patch('/current', async (req, res, next) => {
     if (Number.isFinite(Number(preferences.weeklyBudget))) household.preferences.weeklyBudget = Math.max(0, Number(preferences.weeklyBudget));
     if (['USD','CAD','EUR','GBP','INR','AUD'].includes(preferences.currency)) household.preferences.currency = preferences.currency;
     if (Number.isFinite(Number(preferences.expiryReminderDays))) household.preferences.expiryReminderDays = Math.max(1, Math.min(14, Number(preferences.expiryReminderDays)));
+    if (preferences.notifications && typeof preferences.notifications === 'object') {
+      if (typeof preferences.notifications.enabled === 'boolean') household.preferences.notifications.enabled = preferences.notifications.enabled;
+      if (['none','daily','weekly'].includes(preferences.notifications.digest)) household.preferences.notifications.digest = preferences.notifications.digest;
+      if (typeof preferences.notifications.quietFrom === 'string') household.preferences.notifications.quietFrom = preferences.notifications.quietFrom.slice(0, 5);
+      if (typeof preferences.notifications.quietUntil === 'string') household.preferences.notifications.quietUntil = preferences.notifications.quietUntil.slice(0, 5);
+    }
+    if (preferences.goals && typeof preferences.goals === 'object') {
+      if (Number.isFinite(Number(preferences.goals.monthlyWasteLimit))) household.preferences.goals.monthlyWasteLimit = Math.max(0, Number(preferences.goals.monthlyWasteLimit));
+      if (Number.isFinite(Number(preferences.goals.monthlyGroceryBudget))) household.preferences.goals.monthlyGroceryBudget = Math.max(0, Number(preferences.goals.monthlyGroceryBudget));
+      if (Number.isFinite(Number(preferences.goals.mealsPerWeek))) household.preferences.goals.mealsPerWeek = Math.max(0, Math.min(21, Number(preferences.goals.mealsPerWeek)));
+    }
+    if (typeof preferences.onboardingComplete === 'boolean') household.preferences.onboardingComplete = preferences.onboardingComplete;
     await household.save(); res.json({ data: publicHousehold(household) });
   } catch (error) { next(error); }
 });

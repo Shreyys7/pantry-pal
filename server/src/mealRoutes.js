@@ -20,6 +20,13 @@ const recipeSchema = {
 
 function localMatches(items) {
   const names = items.map(item => item.name);
+  const now = Date.now();
+  const urgency = item => {
+    const expires = new Date(item.expiresAt).getTime();
+    if (!Number.isFinite(expires)) return 0;
+    const days = Math.ceil((expires - now) / 86400000);
+    return days <= 1 ? 3 : days <= 3 ? 2 : days <= 7 ? 1 : 0;
+  };
   const find = pattern => names.find(name => pattern.test(name));
   const spinach = find(/spinach|greens|kale/i);
   const tomato = find(/tomato/i);
@@ -33,7 +40,11 @@ function localMatches(items) {
     { name: 'Creamy avocado toast', emoji: '🥑', match: [avocado, bread].filter(Boolean), needs: ['avocado', 'bread', 'lemon'], minutes: 10, description: 'A simple toast with creamy avocado and a little citrus.' },
     { name: 'Gentle greens soup', emoji: '🥣', match: [spinach, milk].filter(Boolean), needs: ['greens', 'milk', 'stock'], minutes: 25, description: 'A comforting soup that makes good use of leafy greens.' },
   ];
-  const ranked = base.map(meal => ({ ...meal, score: meal.match.length })).sort((a, b) => b.score - a.score);
+  const ranked = base.map(meal => {
+    const matchedItems = items.filter(item => meal.match.some(name => name && name.toLowerCase() === item.name.toLowerCase()));
+    const score = meal.match.length * 10 + matchedItems.reduce((sum, item) => sum + urgency(item), 0);
+    return { ...meal, score };
+  }).sort((a, b) => b.score - a.score);
   return ranked.slice(0, 3).map(meal => ({
     name: meal.name, description: meal.description, minutes: meal.minutes, difficulty: 'Easy', emoji: meal.emoji,
     pantryIngredients: meal.match,

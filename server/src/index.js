@@ -88,18 +88,40 @@ async function sendExpiryReminders() {
   reminderJobRunning = true;
   try {
     const start = new Date(); start.setUTCHours(0, 0, 0, 0);
-    const households = await Household.find({}).select('_id preferences.expiryReminderDays').lean();
+    const households = await Household.find({}).select('_id preferences.expiryReminderDays preferences.notifications').lean();
     for (const household of households) {
       const days = Math.max(1, Math.min(14, Number(household.preferences?.expiryReminderDays) || 3));
+      const notificationPreferences = household.preferences?.notifications || {};
+      if (notificationPreferences.enabled === false) continue;
+      const digest = notificationPreferences.digest || 'daily';
+      if (digest === 'none') continue;
+      const now = new Date();
+      if (digest === 'weekly' && now.getUTCDay() !== 1) continue;
+      const quietFrom = /^([01]\d|2[0-3]):[0-5]\d$/.test(notificationPreferences.quietFrom) ? notificationPreferences.quietFrom : '22:00';
+      const quietUntil = /^([01]\d|2[0-3]):[0-5]\d$/.test(notificationPreferences.quietUntil) ? notificationPreferences.quietUntil : '07:00';
+      const minutes = now.getUTCHours() * 60 + now.getUTCMinutes();
+      const [fromHour, fromMinute] = quietFrom.split(':').map(Number);
+      const [untilHour, untilMinute] = quietUntil.split(':').map(Number);
+      const from = fromHour * 60 + fromMinute;
+      const until = untilHour * 60 + untilMinute;
+      const isQuiet = from <= until ? minutes >= from && minutes < until : minutes >= from || minutes < until;
+      if (isQuiet) continue;
       const end = new Date(start.getTime() + (days + 1) * 86400000);
       const items = await FoodItem.find({ householdId: household._id, used: false, wasted: false, expiresAt: { $gte: start, $lt: end } }).select('_id name expiresAt').lean();
       if (!items.length) continue;
       const members = await HouseholdMember.find({ householdId: household._id, userId: { $ne: null } }).select('userId').lean();
       const users = await User.find({ _id: { $in: members.map(member => member.userId) }, 'pushSubscriptions.0': { $exists: true } }).select('_id name pushSubscriptions').lean();
-      for (const user of users) for (const item of items) {
-        if (await ReminderDelivery.exists({ itemId: item._id, userId: user._id, expiresAt: item.expiresAt })) continue;
-        const dayLabel = new Date(item.expiresAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' });
-        const payload = JSON.stringify({ title: `Use ${item.name} soon`, body: `It reaches its use-by date on ${dayLabel}.`, url: '/#pantry', tag: `expiry-${item._id}` });
+      for (const user of users) {
+        const unsent = [];
+        for (const item of items) {
+          if (!await ReminderDelivery.exists({ itemId: item._id, userId: user._id, expiresAt: item.expiresAt })) unsent.push(item);
+        }
+        if (!unsent.length) continue;
+        const title = unsent.length === 1 ? `Use ${unsent[0].name} soon` : `${unsent.length} pantry items need attention`;
+        const body = unsent.length === 1
+          ? `It reaches its use-by date on ${new Date(unsent[0].expiresAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' })}.`
+          : unsent.slice(0, 3).map(item => item.name).join(', ') + (unsent.length > 3 ? ` and ${unsent.length - 3} more` : '');
+        const payload = JSON.stringify({ title, body, url: '/#pantry', tag: `expiry-digest-${household._id}-${start.toISOString().slice(0,10)}` });
         let delivered = false;
         for (const subscription of user.pushSubscriptions) {
           try { await webpush.sendNotification(subscription, payload); delivered = true; }
@@ -107,7 +129,7 @@ async function sendExpiryReminders() {
             if (error.statusCode === 404 || error.statusCode === 410) await User.updateOne({ _id: user._id }, { $pull: { pushSubscriptions: { endpoint: subscription.endpoint } } });
           }
         }
-        if (delivered) await ReminderDelivery.updateOne({ itemId: item._id, userId: user._id, expiresAt: item.expiresAt }, { $setOnInsert: { householdId: household._id } }, { upsert: true });
+        if (delivered) await Promise.all(unsent.map(item => ReminderDelivery.updateOne({ itemId: item._id, userId: user._id, expiresAt: item.expiresAt }, { $setOnInsert: { householdId: household._id } }, { upsert: true })));
       }
     }
   } finally { reminderJobRunning = false; }

@@ -7,5 +7,9 @@ const shoppingItemSchema = new mongoose.Schema({
   estimatedPrice: { type: Number, min: 0, default: 0 },
   done: { type: Boolean, default: false },
   sourceRecipe: { type: String, trim: true, maxlength: 100, default: '' },
+  sourceType: { type: String, enum: ['manual', 'recipe', 'low-stock', 'household'], default: 'manual' },
+  assignedTo: { type: String, trim: true, maxlength: 60, default: '' },
+  purchasedAt: { type: Date, default: null },
+  pantryItemId: { type: mongoose.Schema.Types.ObjectId, ref: 'FoodItem', default: null },
 }, { timestamps: true });
 module.exports = mongoose.model('ShoppingItem', shoppingItemSchema);

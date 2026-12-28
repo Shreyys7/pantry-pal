@@ -25,7 +25,7 @@ router.post('/', async (req, res, next) => {
   try {
     const household = await getHousehold(req);
     if (!household) return res.status(404).json({ error: 'Household not found.' });
-    const { name, category = 'Other', amount = '1 item', quantity = 1, unit = 'item', expiresAt, barcode = '', price = 0, lowStock = false } = req.body ?? {};
+    const { name, category = 'Other', amount = '1 item', quantity = 1, unit = 'item', expiresAt, barcode = '', price = 0, lowStock = false, dateLabel = 'Unknown', storageLocation = 'Pantry', purchaseDate = null, openedDate = null, frozen = false, expiryConfidence = 'Unknown' } = req.body ?? {};
     const fields = {};
     if (typeof name !== 'string' || name.trim().length < 2 || name.trim().length > 80) fields.name = 'Enter a name between 2 and 80 characters.';
     if (!categories.includes(category)) fields.category = 'Choose a valid category.';
@@ -35,7 +35,11 @@ router.post('/', async (req, res, next) => {
     if (!Number.isFinite(Number(quantity)) || Number(quantity) <= 0 || Number(quantity) > 1000000) fields.quantity = 'Enter a quantity greater than zero.';
     if (typeof unit !== 'string' || unit.trim().length > 20) fields.unit = 'Enter a unit under 20 characters.';
     if (Object.keys(fields).length) return res.status(400).json({ error: 'Please check the item details.', fields });
-    const item = await FoodItem.create({ householdId: household._id, name: name.trim(), category, amount: amount.trim() || '1 item', quantity: Number(quantity), unit: unit.trim() || 'item', expiresAt, barcode, price: Number(price) || 0, lowStock: Boolean(lowStock) });
+    if (!['Use by','Best before','Sell by','Expires on','Unknown'].includes(dateLabel)) fields.dateLabel = 'Choose a valid date label.';
+    if (!['Pantry','Refrigerator','Freezer','Other'].includes(storageLocation)) fields.storageLocation = 'Choose a valid storage location.';
+    if (!['Known','Estimated','Unknown'].includes(expiryConfidence)) fields.expiryConfidence = 'Choose a valid expiry confidence.';
+    if (Object.keys(fields).length) return res.status(400).json({ error: 'Please check the item details.', fields });
+    const item = await FoodItem.create({ householdId: household._id, name: name.trim(), category, amount: amount.trim() || '1 item', quantity: Number(quantity), unit: unit.trim() || 'item', expiresAt, barcode, price: Number(price) || 0, lowStock: Boolean(lowStock), dateLabel, storageLocation, purchaseDate: purchaseDate || null, openedDate: openedDate || null, frozen: Boolean(frozen), expiryConfidence });
     await InventoryActivity.create({ householdId: household._id, itemId: item._id, itemName: item.name, memberName: req.householdMember?.name || req.get('X-Member-Name') || '', action: 'added', amount: item.amount, quantity: item.quantity, price: item.price });
     res.status(201).json({ data: item });
   } catch (error) { next(error); }
@@ -53,6 +57,12 @@ router.patch('/:id', async (req, res, next) => {
     if (req.body?.expiresAt && !Number.isNaN(Date.parse(req.body.expiresAt))) update.expiresAt = req.body.expiresAt;
     if (Number.isFinite(Number(req.body?.price)) && Number(req.body.price) >= 0) update.price = Number(req.body.price);
     if (typeof req.body?.lowStock === 'boolean') update.lowStock = req.body.lowStock;
+    if (['Use by','Best before','Sell by','Expires on','Unknown'].includes(req.body?.dateLabel)) update.dateLabel = req.body.dateLabel;
+    if (['Pantry','Refrigerator','Freezer','Other'].includes(req.body?.storageLocation)) update.storageLocation = req.body.storageLocation;
+    if (!req.body?.purchaseDate || !Number.isNaN(Date.parse(req.body.purchaseDate))) update.purchaseDate = req.body.purchaseDate || null;
+    if (!req.body?.openedDate || !Number.isNaN(Date.parse(req.body.openedDate))) update.openedDate = req.body.openedDate || null;
+    if (typeof req.body?.frozen === 'boolean') update.frozen = req.body.frozen;
+    if (['Known','Estimated','Unknown'].includes(req.body?.expiryConfidence)) update.expiryConfidence = req.body.expiryConfidence;
     const item = await FoodItem.findOneAndUpdate({ _id: req.params.id, householdId: household._id, used: false, wasted: false }, update, { returnDocument: 'after', runValidators: true });
     if (!item) return res.status(404).json({ error: 'Pantry item not found.' });
     await InventoryActivity.create({ householdId: household._id, itemId: item._id, itemName: item.name, memberName: req.householdMember?.name || req.get('X-Member-Name') || '', action: 'updated', amount: item.amount, quantity: item.quantity, price: item.price });
@@ -87,6 +97,17 @@ async function archiveItem(req, res, next, action) {
 }
 router.patch('/:id/use', (req, res, next) => archiveItem(req, res, next, 'used'));
 router.patch('/:id/waste', (req, res, next) => archiveItem(req, res, next, 'wasted'));
+router.patch('/:id/snooze', async (req, res, next) => {
+  try {
+    const household = await getHousehold(req);
+    if (!household) return res.status(404).json({ error: 'Household not found.' });
+    const days = Math.max(1, Math.min(14, Number(req.body?.days) || 1));
+    const snoozedUntil = new Date(Date.now() + days * 86400000);
+    const item = await FoodItem.findOneAndUpdate({ _id: req.params.id, householdId: household._id, used: false, wasted: false }, { snoozedUntil }, { returnDocument: 'after', runValidators: true });
+    if (!item) return res.status(404).json({ error: 'Pantry item not found.' });
+    res.json({ data: item });
+  } catch (error) { next(error); }
+});
 router.patch('/:id/restore', async (req, res, next) => {
   try {
     const household = await getHousehold(req);
