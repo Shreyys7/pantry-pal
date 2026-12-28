@@ -5,6 +5,11 @@ const { getHousehold } = require('./householdContext');
 const router = express.Router();
 const categories = ['Produce', 'Dairy', 'Bakery', 'Pantry', 'Other'];
 
+router.param('id', (req, res, next, id) => {
+  if (!/^[a-f\d]{24}$/i.test(id)) return res.status(400).json({ error: 'Invalid pantry item ID.' });
+  next();
+});
+
 router.get('/', async (req, res, next) => {
   try {
     const household = await getHousehold(req);
@@ -63,7 +68,17 @@ router.patch('/:id', async (req, res, next) => {
     if (!req.body?.openedDate || !Number.isNaN(Date.parse(req.body.openedDate))) update.openedDate = req.body.openedDate || null;
     if (typeof req.body?.frozen === 'boolean') update.frozen = req.body.frozen;
     if (['Known','Estimated','Unknown'].includes(req.body?.expiryConfidence)) update.expiryConfidence = req.body.expiryConfidence;
-    const item = await FoodItem.findOneAndUpdate({ _id: req.params.id, householdId: household._id, used: false, wasted: false }, update, { returnDocument: 'after', runValidators: true });
+    if (update.quantity !== undefined && update.amount === undefined) {
+      const current = await FoodItem.findOne({ _id: req.params.id, householdId: household._id, used: false, wasted: false });
+      if (!current) return res.status(404).json({ error: 'Pantry item not found.' });
+      const quantity = update.quantity;
+      const unit = update.unit ?? current.unit ?? 'item';
+      update.amount = `${quantity} ${unit}`;
+    }
+    const item = await FoodItem.findOneAndUpdate({ _id: req.params.id, householdId: household._id, used: false, wasted: false }, {
+      $set: update,
+      $inc: { inventoryRevision: 1 },
+    }, { returnDocument: 'after', runValidators: true });
     if (!item) return res.status(404).json({ error: 'Pantry item not found.' });
     await InventoryActivity.create({ householdId: household._id, itemId: item._id, itemName: item.name, memberName: req.householdMember?.name || req.get('X-Member-Name') || '', action: 'updated', amount: item.amount, quantity: item.quantity, price: item.price });
     res.json({ data: item });
@@ -85,12 +100,14 @@ async function archiveItem(req, res, next, action) {
     await InventoryActivity.create({ householdId: household._id, itemId: item._id, itemName: item.name, memberName, action, amount: `${consumed} ${item.unit || 'item'}`, quantity: consumed, price: consumedPrice });
     if (remaining <= 0.000001) {
       item[action === 'used' ? 'used' : 'wasted'] = true;
+      item.inventoryRevision = Number(item.inventoryRevision || 0) + 1;
       await item.save();
       return res.json({ data: item, removed: true });
     }
     item.quantity = remaining;
     item.price = Math.max(0, item.price - consumedPrice);
     item.amount = `${remaining} ${item.unit || 'item'}`;
+    item.inventoryRevision = Number(item.inventoryRevision || 0) + 1;
     await item.save();
     res.json({ data: item, removed: false });
   } catch (error) { next(error); }
@@ -103,7 +120,7 @@ router.patch('/:id/snooze', async (req, res, next) => {
     if (!household) return res.status(404).json({ error: 'Household not found.' });
     const days = Math.max(1, Math.min(14, Number(req.body?.days) || 1));
     const snoozedUntil = new Date(Date.now() + days * 86400000);
-    const item = await FoodItem.findOneAndUpdate({ _id: req.params.id, householdId: household._id, used: false, wasted: false }, { snoozedUntil }, { returnDocument: 'after', runValidators: true });
+    const item = await FoodItem.findOneAndUpdate({ _id: req.params.id, householdId: household._id, used: false, wasted: false }, { $set: { snoozedUntil }, $inc: { inventoryRevision: 1 } }, { returnDocument: 'after', runValidators: true });
     if (!item) return res.status(404).json({ error: 'Pantry item not found.' });
     res.json({ data: item });
   } catch (error) { next(error); }
@@ -112,7 +129,7 @@ router.patch('/:id/restore', async (req, res, next) => {
   try {
     const household = await getHousehold(req);
     if (!household) return res.status(404).json({ error: 'Household not found.' });
-    const item = await FoodItem.findOneAndUpdate({ _id: req.params.id, householdId: household._id, $or: [{ used: true }, { wasted: true }] }, { used: false, wasted: false }, { returnDocument: 'after' });
+    const item = await FoodItem.findOneAndUpdate({ _id: req.params.id, householdId: household._id, $or: [{ used: true }, { wasted: true }] }, { $set: { used: false, wasted: false }, $inc: { inventoryRevision: 1 } }, { returnDocument: 'after' });
     if (!item) return res.status(404).json({ error: 'Archived item not found.' });
     await InventoryActivity.create({ householdId: household._id, itemId: item._id, itemName: item.name, memberName: req.householdMember?.name || req.get('X-Member-Name') || '', action: 'updated', amount: item.amount, quantity: item.quantity, price: item.price });
     res.json({ data: item });

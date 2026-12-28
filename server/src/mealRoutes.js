@@ -71,6 +71,7 @@ router.post('/suggest', async (req, res) => {
         const baseUrl = (process.env.OLLAMA_URL || 'http://127.0.0.1:11434').replace(/\/$/, '');
         const upstream = await fetch(baseUrl + '/api/chat', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
+          signal: AbortSignal.timeout(45000),
           body: JSON.stringify({
             model: process.env.OLLAMA_MODEL || 'llama3.2:3b', stream: false, format: recipeSchema,
             options: { temperature: 0.2, num_predict: 650 },
@@ -80,12 +81,27 @@ router.post('/suggest', async (req, res) => {
         const payload = await upstream.json();
         if (!upstream.ok) {
           console.error('Local Ollama request failed:', payload?.error || upstream.statusText);
-          return res.status(502).json({ error: 'Ollama could not generate recipes. Check that the local model is available, then try again.' });
+          return res.json({
+            source: 'pantry-match',
+            message: 'Local AI is unavailable. Showing pantry-based meal ideas instead.',
+            data: localMatches(items),
+          });
         }
         text = payload.message?.content;
+        if (!text) {
+          return res.json({
+            source: 'pantry-match',
+            message: 'Local AI did not return recipes. Showing pantry-based meal ideas instead.',
+            data: localMatches(items),
+          });
+        }
       } catch (error) {
         console.error('Could not reach local Ollama:', error.message);
-        return res.status(503).json({ error: 'Could not reach local Ollama. Start the Ollama app, then try again.' });
+        return res.json({
+          source: 'pantry-match',
+          message: 'Local AI is unavailable or timed out. Showing pantry-based meal ideas instead.',
+          data: localMatches(items),
+        });
       }
     } else if (provider === 'openai') {
       if (!process.env.OPENAI_API_KEY) {
@@ -107,7 +123,26 @@ router.post('/suggest', async (req, res) => {
     } else {
       return res.status(500).json({ error: 'Unknown AI provider. Set AI_PROVIDER to ollama or openai.' });
     }
-    const result = JSON.parse(text || '{}');
+    let result;
+    try {
+      result = JSON.parse(text || '{}');
+    } catch (error) {
+      if (provider === 'ollama') {
+        return res.json({
+          source: 'pantry-match',
+          message: 'Local AI returned an invalid response. Showing pantry-based meal ideas instead.',
+          data: localMatches(items),
+        });
+      }
+      throw error;
+    }
+    if (provider === 'ollama' && (!Array.isArray(result.recipes) || !result.recipes.length)) {
+      return res.json({
+        source: 'pantry-match',
+        message: 'Local AI returned no recipes. Showing pantry-based meal ideas instead.',
+        data: localMatches(items),
+      });
+    }
     const data = (result.recipes || []).map(recipe => ({ ...recipe, emoji: /soup|stew|broth/i.test(recipe.name) ? '🥣' : /toast|sandwich/i.test(recipe.name) ? '🥑' : /egg|omelet|frittata/i.test(recipe.name) ? '🍳' : /pasta|noodle/i.test(recipe.name) ? '🍝' : '🥗' }));
     res.json({ source: provider === 'ollama' ? 'ai-local' : 'ai', data });
   } catch (error) {

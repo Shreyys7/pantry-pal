@@ -7,6 +7,7 @@ const foodItemSchema = new mongoose.Schema({
   amount: { type: String, trim: true, maxlength: 40, default: '1 item' },
   quantity: { type: Number, min: 0.001, default: 1 },
   unit: { type: String, trim: true, maxlength: 20, default: 'item' },
+  inventoryRevision: { type: Number, min: 0, default: 0 },
   barcode: { type: String, trim: true, maxlength: 32, default: '' },
   price: { type: Number, min: 0, default: 0 },
   dateLabel: { type: String, enum: ['Use by', 'Best before', 'Sell by', 'Expires on', 'Unknown'], default: 'Unknown' },
